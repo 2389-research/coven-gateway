@@ -617,9 +617,8 @@ Get aggregated token usage statistics.
 
 **Query Parameters:**
 - `agent_id` (optional): Filter by agent
-- `thread_id` (optional): Filter by thread
-- `since` (optional): ISO-8601 start time
-- `until` (optional): ISO-8601 end time
+- `since` (optional): RFC3339 start time (inclusive)
+- `until` (optional): RFC3339 end time (exclusive)
 
 **Response:**
 ```json
@@ -629,10 +628,35 @@ Get aggregated token usage statistics.
   "total_cache_read": 1000,
   "total_cache_write": 2000,
   "total_thinking": 500,
-  "total_tokens": 26000,
+  "total_tokens": 23000,
   "request_count": 100
 }
 ```
+
+The gateway computes `total_tokens` as input + output + thinking. Cache reads and writes are separate. For one thread, use `GET /api/threads/{id}/usage`. The aggregate endpoint ignores `thread_id`.
+
+#### Export a usage window
+
+For a local gateway, save one agent's counters for a complete UTC day. Supply your usual authentication when required. Adjacent windows can share a boundary without counting the boundary twice.
+
+```bash
+curl -fsSG http://localhost:8080/api/stats/usage \
+  --data-urlencode 'agent_id=writer' \
+  --data-urlencode 'since=2026-06-01T00:00:00Z' \
+  --data-urlencode 'until=2026-06-02T00:00:00Z' > stats.json
+```
+
+The response has no model ID. Only price the aggregate if you know the agent used one model throughout the window. The following export assumes Anthropic text usage where input excludes both cache buckets, output includes any thinking tokens, and all cache writes use the standard five-minute duration.
+
+```bash
+jq -er --arg model claude-sonnet-4-6 '
+  if .request_count > 0 then
+    (["model","input","output","cache_read","cache_write"],
+     [$model,.total_input,.total_output,.total_cache_read,.total_cache_write]) | @csv
+  else error("No usage in this window") end' stats.json > usage.csv
+```
+
+Use the CSV directly or compare list prices with Cheaper Inference rates using [reduce-ai-costs](https://github.com/cheaper-inference/reduce-ai-costs). In a directory containing only the export and a local price snapshot, run `reduce-ai-costs --usage usage.csv --catalog prices.json --days 1`. This projects one day's volume over 30 days. Mixed models or unknown cache durations need finer-grained records.
 
 ## Implementation Examples
 
